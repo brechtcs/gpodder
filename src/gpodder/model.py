@@ -306,6 +306,10 @@ class PodcastEpisode(PodcastModelObject):
         if entry.get("chapters"):
             episode.chapters = json.dumps(entry["chapters"])
 
+        episode.episode_num = entry.get('number', 0)
+
+        episode.season = entry.get('season', 0)
+
         audio_available = any(enclosure['mime_type'].startswith('audio/') for enclosure in entry['enclosures'])
         video_available = any(enclosure['mime_type'].startswith('video/') for enclosure in entry['enclosures'])
         link_has_media = False
@@ -385,6 +389,8 @@ class PodcastEpisode(PodcastModelObject):
         self.description = ''
         self.description_html = ''
         self.chapters = None
+        self.episode_num = 0
+        self.season = 0
         self.link = ''
         self.published = 0
         self.download_filename = None
@@ -911,7 +917,7 @@ class PodcastEpisode(PodcastModelObject):
 
     def update_from(self, episode):
         for k in ('title', 'url', 'episode_art_url', 'description', 'description_html', 'chapters', 'link',
-                  'published', 'guid', 'payment_url'):
+                  'published', 'guid', 'payment_url', 'episode_num', 'season'):
             setattr(self, k, getattr(episode, k))
         # Don't overwrite file size on downloaded episodes
         # See #648 refreshing a youtube podcast clears downloaded file size

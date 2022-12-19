@@ -80,17 +80,21 @@ DefaultConfig = {
     'write_comments': False,
     'write_genre': True,
     'write_pubdate': True,
+    'write_track': False,
+    'write_disc': False,
 }
 
 
 class AudioFile(object):
-    def __init__(self, filename, album, title, subtitle, genre, pubDate):
+    def __init__(self, filename, album, title, subtitle, genre, pubDate, episode_num, season):
         self.filename = filename
         self.album = album
         self.title = title
         self.subtitle = subtitle
         self.genre = genre
         self.pubDate = pubDate
+        self.episode_num = episode_num
+        self.season = season
 
     def remove_tags(self):
         audio = File(self.filename, easy=True)
@@ -99,7 +103,8 @@ class AudioFile(object):
         audio.save()
 
     def write_basic_tags(self, remove_before_modify, modify_tags, set_artist_to_album, set_version,
-                         write_album, write_title, write_subtitle, write_comments, write_genre, write_pubdate):
+                         write_album, write_title, write_subtitle, write_comments, write_genre, write_pubdate,
+                         write_track, write_disc):
         audio = File(self.filename, easy=True)
 
         if audio is None:
@@ -142,6 +147,14 @@ class AudioFile(object):
                 logger.debug("writing artist")
                 audio.tags['artist'] = self.album
 
+            if write_track and self.episode_num:
+                logger.debug("writing track number")
+                audio.tags['tracknumber'] = str(self.episode_num)
+
+            if write_disc and self.season:
+                logger.debug("writing disc number")
+                audio.tags['discnumber'] = str(self.season)
+
         if type(audio) is EasyMP3:
             audio.save(v2_version=set_version)
         else:
@@ -173,8 +186,8 @@ class AudioFile(object):
 
 
 class OggFile(AudioFile):
-    def __init__(self, filename, album, title, subtitle, genre, pubDate):
-        super(OggFile, self).__init__(filename, album, title, subtitle, genre, pubDate)
+    def __init__(self, filename, album, title, subtitle, genre, pubDate, episode_num, season):
+        super(OggFile, self).__init__(filename, album, title, subtitle, genre, pubDate, episode_num, season)
 
     def extract_coverart(self):
         audio = File(self.filename, easy=True)
@@ -203,8 +216,8 @@ class OggFile(AudioFile):
 
 
 class Mp4File(AudioFile):
-    def __init__(self, filename, album, title, subtitle, genre, pubDate):
-        super(Mp4File, self).__init__(filename, album, title, subtitle, genre, pubDate)
+    def __init__(self, filename, album, title, subtitle, genre, pubDate, episode_num, season):
+        super(Mp4File, self).__init__(filename, album, title, subtitle, genre, pubDate, episode_num, season)
 
     def extract_coverart(self):
         # TODO: implement mp4file extract_coverart
@@ -224,8 +237,8 @@ class Mp4File(AudioFile):
 
 
 class Mp3File(AudioFile):
-    def __init__(self, filename, album, title, subtitle, genre, pubDate):
-        super(Mp3File, self).__init__(filename, album, title, subtitle, genre, pubDate)
+    def __init__(self, filename, album, title, subtitle, genre, pubDate, episode_num, season):
+        super(Mp3File, self).__init__(filename, album, title, subtitle, genre, pubDate, episode_num, season)
 
     def extract_coverart(self):
         tags = ID3(self.filename)
@@ -337,7 +350,9 @@ class gPodderExtension:
                 info['title'],
                 info['subtitle'],
                 info['genre'],
-                info['pubDate'])
+                info['pubDate'],
+                info['episode_num'],
+                info['season'])
         return audio
 
     # extract coverart from episode, if exists
@@ -371,7 +386,9 @@ class gPodderExtension:
             'title': None,
             'subtitle': None,
             'genre': None,
-            'pubDate': None
+            'pubDate': None,
+            'episode_num': None,
+            'season': None,
         }
 
         # read filename (incl. file path) from gPodder database
@@ -394,6 +411,10 @@ class gPodderExtension:
 
         info['pubDate'] = episode.published_formatted('%Y-%m-%d %H:%M', None)
 
+        info['episode_num'] = episode.episode_num
+
+        info['season'] = episode.season
+
         return info
 
     def write_info2file(self, info, episode, episode_art, art_mimetype):
@@ -411,7 +432,9 @@ class gPodderExtension:
                                    self.container.config.write_subtitle,
                                    self.container.config.write_comments,
                                    self.container.config.write_genre,
-                                   self.container.config.write_pubdate)
+                                   self.container.config.write_pubdate,
+                                   self.container.config.write_track,
+                                   self.container.config.write_disc)
 
             audio.insert_coverart(episode_art, art_mimetype)
 
@@ -434,6 +457,8 @@ class gPodderExtension:
             self.container.write_comments_note.set_sensitive(False)
             self.container.write_genre.set_sensitive(False)
             self.container.write_pubdate.set_sensitive(False)
+            self.container.write_track.set_sensitive(False)
+            self.container.write_disc.set_sensitive(False)
             self.container.set_artist_to_album.set_sensitive(False)
             self.container.hbox_genre_tag.set_sensitive(False)
             self.container.vbox_coverart.set_sensitive(False)
@@ -448,6 +473,8 @@ class gPodderExtension:
             self.container.write_comments_note.set_sensitive(self.container.config.modify_tags)
             self.container.write_genre.set_sensitive(self.container.config.modify_tags)
             self.container.write_pubdate.set_sensitive(self.container.config.modify_tags)
+            self.container.write_track.set_sensitive(self.container.config.modify_tags)
+            self.container.write_disc.set_sensitive(self.container.config.modify_tags)
             self.container.set_artist_to_album.set_sensitive(self.container.config.modify_tags)
             self.container.vbox_coverart.set_sensitive(True)
 
@@ -528,6 +555,12 @@ class gPodderExtension:
 
     def toggle_write_pubdate(self, widget):
         self.container.config.write_pubdate = widget.get_active()
+
+    def toggle_write_track(self, widget):
+        self.container.config.write_track = widget.get_active()
+
+    def toggle_write_disc(self, widget):
+        self.container.config.write_disc = widget.get_active()
 
     def on_genre_tag_changed(self, widget):
         self.container.config.genre_tag = widget.get_text()

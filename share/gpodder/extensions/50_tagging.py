@@ -51,6 +51,7 @@ logger = logging.getLogger(__name__)
 MP4Tags._padding = 0
 
 _ = gpodder.gettext
+N_ = gpodder.ngettext
 
 __title__ = _('Tag downloaded files using Mutagen')
 __description__ = _('Add episode and podcast titles to MP3/OGG tags')
@@ -275,6 +276,7 @@ class Mp3File(AudioFile):
 class gPodderExtension:
     def __init__(self, container):
         self.container = container
+        self.gpodder = None
         # fix #737 EasyID3 doesn't recognize subtitle and comment tags
         EasyID3.RegisterTextKey("comments", "COMM")
         EasyID3.RegisterTextKey("subtitle", "TIT3")
@@ -329,6 +331,52 @@ class gPodderExtension:
                 logger.info("image mimetype %s", mimetype)
 
         self.write_info2file(info, episode, embed_img, mimetype)
+
+    def tag_episode(self, episode):
+        info = self.read_episode_info(episode)
+        if info is None or info['filename'] is None:
+            return
+
+        self.write_info2file(info, episode, None, None, remove_before_modify=False)
+
+    def on_ui_object_available(self, name, ui_object):
+        if name == 'gpodder-gtk':
+            self.gpodder = ui_object
+
+    def on_create_menu(self):
+        return [(_("Tag all downloaded episodes"), self.tag_all_downloaded_episodes)]
+
+    def tag_all_downloaded_episodes(self):
+        episodes = [e for c in self.gpodder.channels for e in c.children if e.state == gpodder.STATE_DOWNLOADED]
+        number_of_episodes = len(episodes)
+        if number_of_episodes == 0:
+            self.gpodder.show_message(_('No downloaded episodes to tag'),
+                _('Tag all downloaded episodes'), important=True)
+
+        from gpodder.gtkui.interface.progress import ProgressIndicator
+
+        progress_indicator = ProgressIndicator(
+            _('Tagging all downloaded episodes'),
+            '', True, self.gpodder.get_dialog_parent(), number_of_episodes)
+
+        for episode in episodes:
+            try:
+                self.tag_episode(episode)
+            except Exception:
+                logger.exception("Failed to tag episode '%s'", episode.title)
+
+            if not progress_indicator.on_tick():
+                break
+        tagged_count = progress_indicator.tick_counter
+
+        progress_indicator.on_finished()
+
+        if tagged_count > 0:
+            self.gpodder.show_message(
+                N_('Tagged %(count)d downloaded episode',
+                   'Tagged %(count)d downloaded episodes',
+                   tagged_count) % {'count': tagged_count},
+                _('Tag all downloaded episodes'), important=True)
 
     def get_audio(self, info, episode):
         audio = None
@@ -417,13 +465,15 @@ class gPodderExtension:
 
         return info
 
-    def write_info2file(self, info, episode, episode_art, art_mimetype):
+    def write_info2file(self, info, episode, episode_art, art_mimetype, remove_before_modify=None):
         audio = self.get_audio(info, episode)
 
         if self.container.config.always_remove_tags:
             audio.remove_tags()
         else:
-            audio.write_basic_tags(self.container.config.remove_before_modify,
+            if remove_before_modify is None:
+                remove_before_modify = self.container.config.remove_before_modify
+            audio.write_basic_tags(remove_before_modify,
                                    self.container.config.modify_tags,
                                    self.container.config.set_artist_to_album,
                                    self.container.config.set_version,

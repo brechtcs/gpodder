@@ -625,6 +625,16 @@ class gPodderExtension:
         self.container.write_pubdate.connect('toggled', self.toggle_write_pubdate)
         box.pack_start(self.container.write_pubdate, False, False, 0)
 
+        self.container.write_track = Gtk.CheckButton(_('Write Track Number tag'))
+        self.container.write_track.set_active(self.container.config.write_track)
+        self.container.write_track.connect('toggled', self.toggle_write_track)
+        box.pack_start(self.container.write_track, False, False, 0)
+
+        self.container.write_disc = Gtk.CheckButton(_('Write Disc Number tag'))
+        self.container.write_disc.set_active(self.container.config.write_disc)
+        self.container.write_disc.connect('toggled', self.toggle_write_disc)
+        box.pack_start(self.container.write_disc, False, False, 0)
+
         box.pack_start(Gtk.HSeparator(), False, False, 0)
 
         self.container.strip_album_from_title = Gtk.CheckButton(_('Remove Album from Title (if present)'))

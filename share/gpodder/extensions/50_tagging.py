@@ -38,6 +38,7 @@ from PIL import Image
 
 import gpodder
 from gpodder import coverart
+from gpodder.model import Model
 
 import gi  # isort:skip
 gi.require_version("Gtk", "3.0")
@@ -51,6 +52,7 @@ logger = logging.getLogger(__name__)
 MP4Tags._padding = 0
 
 _ = gpodder.gettext
+N_ = gpodder.ngettext
 
 __title__ = _('Tag downloaded files using Mutagen')
 __description__ = _('Add episode and podcast titles to MP3/OGG tags')
@@ -80,17 +82,19 @@ DefaultConfig = {
     'write_comments': False,
     'write_genre': True,
     'write_pubdate': True,
+    'write_track': False,
 }
 
 
 class AudioFile(object):
-    def __init__(self, filename, album, title, subtitle, genre, pubDate):
+    def __init__(self, filename, album, title, subtitle, genre, pubDate, track_number):
         self.filename = filename
         self.album = album
         self.title = title
         self.subtitle = subtitle
         self.genre = genre
         self.pubDate = pubDate
+        self.track_number = track_number
 
     def remove_tags(self):
         audio = File(self.filename, easy=True)
@@ -99,7 +103,8 @@ class AudioFile(object):
         audio.save()
 
     def write_basic_tags(self, remove_before_modify, modify_tags, set_artist_to_album, set_version,
-                         write_album, write_title, write_subtitle, write_comments, write_genre, write_pubdate):
+                         write_album, write_title, write_subtitle, write_comments, write_genre, write_pubdate,
+                         write_track):
         audio = File(self.filename, easy=True)
 
         if audio is None:
@@ -142,6 +147,10 @@ class AudioFile(object):
                 logger.debug("writing artist")
                 audio.tags['artist'] = self.album
 
+            if write_track and self.track_number is not None:
+                logger.debug("writing track number")
+                audio.tags['tracknumber'] = str(self.track_number)
+
         if type(audio) is EasyMP3:
             audio.save(v2_version=set_version)
         else:
@@ -173,8 +182,8 @@ class AudioFile(object):
 
 
 class OggFile(AudioFile):
-    def __init__(self, filename, album, title, subtitle, genre, pubDate):
-        super(OggFile, self).__init__(filename, album, title, subtitle, genre, pubDate)
+    def __init__(self, filename, album, title, subtitle, genre, pubDate, track_number):
+        super(OggFile, self).__init__(filename, album, title, subtitle, genre, pubDate, track_number)
 
     def extract_coverart(self):
         audio = File(self.filename, easy=True)
@@ -203,8 +212,8 @@ class OggFile(AudioFile):
 
 
 class Mp4File(AudioFile):
-    def __init__(self, filename, album, title, subtitle, genre, pubDate):
-        super(Mp4File, self).__init__(filename, album, title, subtitle, genre, pubDate)
+    def __init__(self, filename, album, title, subtitle, genre, pubDate, track_number):
+        super(Mp4File, self).__init__(filename, album, title, subtitle, genre, pubDate, track_number)
 
     def extract_coverart(self):
         # TODO: implement mp4file extract_coverart
@@ -224,8 +233,8 @@ class Mp4File(AudioFile):
 
 
 class Mp3File(AudioFile):
-    def __init__(self, filename, album, title, subtitle, genre, pubDate):
-        super(Mp3File, self).__init__(filename, album, title, subtitle, genre, pubDate)
+    def __init__(self, filename, album, title, subtitle, genre, pubDate, track_number):
+        super(Mp3File, self).__init__(filename, album, title, subtitle, genre, pubDate, track_number)
 
     def extract_coverart(self):
         tags = ID3(self.filename)
@@ -262,6 +271,8 @@ class Mp3File(AudioFile):
 class gPodderExtension:
     def __init__(self, container):
         self.container = container
+        self.gpodder = None
+        self.channel_tracks = {}
         # fix #737 EasyID3 doesn't recognize subtitle and comment tags
         EasyID3.RegisterTextKey("comments", "COMM")
         EasyID3.RegisterTextKey("subtitle", "TIT3")
@@ -271,6 +282,9 @@ class gPodderExtension:
             "JPEG",
             "PNG",
         ]
+
+    def on_podcast_updated(self, podcast):
+        self.channel_tracks.pop(podcast.id, None)
 
     def on_episode_downloaded(self, episode):
         # Ensure we're within the bounds of the list
@@ -317,6 +331,50 @@ class gPodderExtension:
 
         self.write_info2file(info, episode, embed_img, mimetype)
 
+    def on_ui_object_available(self, name, ui_object):
+        if name == 'gpodder-gtk':
+            self.gpodder = ui_object
+
+    def on_create_menu(self):
+        return [(_("Tag all downloaded episodes"), self.tag_all_downloaded_episodes)]
+
+    def tag_all_downloaded_episodes(self):
+        self.channel_tracks = {}
+
+        episodes = [e for c in self.gpodder.channels for e in c.children if e.state == gpodder.STATE_DOWNLOADED]
+        number_of_episodes = len(episodes)
+        if number_of_episodes == 0:
+            self.gpodder.show_message(_('No downloaded episodes to tag'),
+                _('Tag all downloaded episodes'), important=True)
+
+        from gpodder.gtkui.interface.progress import ProgressIndicator
+
+        progress_indicator = ProgressIndicator(
+            _('Tagging all downloaded episodes'),
+            '', True, self.gpodder.get_dialog_parent(), number_of_episodes)
+
+        for episode in episodes:
+            try:
+                info = self.read_episode_info(episode)
+                if info is None or info['filename'] is None:
+                    continue
+                self.write_info2file(info, episode, None, None, remove_before_modify=False)
+            except Exception:
+                logger.exception("Failed to tag episode '%s'", episode.title)
+
+            if not progress_indicator.on_tick():
+                break
+        tagged_count = progress_indicator.tick_counter
+
+        progress_indicator.on_finished()
+
+        if tagged_count > 0:
+            self.gpodder.show_message(
+                N_('Tagged %(count)d downloaded episode',
+                   'Tagged %(count)d downloaded episodes',
+                   tagged_count) % {'count': tagged_count},
+                _('Tag all downloaded episodes'), important=True)
+
     def get_audio(self, info, episode):
         audio = None
         audioClass = None
@@ -337,7 +395,8 @@ class gPodderExtension:
                 info['title'],
                 info['subtitle'],
                 info['genre'],
-                info['pubDate'])
+                info['pubDate'],
+                info['track_number'])
         return audio
 
     # extract coverart from episode, if exists
@@ -371,7 +430,8 @@ class gPodderExtension:
             'title': None,
             'subtitle': None,
             'genre': None,
-            'pubDate': None
+            'pubDate': None,
+            'track_number': None,
         }
 
         # read filename (incl. file path) from gPodder database
@@ -394,15 +454,30 @@ class gPodderExtension:
 
         info['pubDate'] = episode.published_formatted('%Y-%m-%d %H:%M', None)
 
+        info['track_number'] = self.get_track_number(episode)
+
         return info
 
-    def write_info2file(self, info, episode, episode_art, art_mimetype):
+    # determine the track number from the sorted episode list
+    def get_track_number(self, episode):
+        channel_id = episode.channel.id
+        if channel_id not in self.channel_tracks:
+            # sort the episodes descending and then reverse it
+            # this better preserves the episode order than ascending sort
+            episodes = Model.sort_episodes_by_pubdate(episode.channel.get_all_episodes(), reverse=True)
+            episodes.reverse()
+            self.channel_tracks[channel_id] = {e.id: i for i, e in enumerate(episodes, start=1)}
+        return self.channel_tracks[channel_id].get(episode.id)
+
+    def write_info2file(self, info, episode, episode_art, art_mimetype, remove_before_modify=None):
         audio = self.get_audio(info, episode)
 
         if self.container.config.always_remove_tags:
             audio.remove_tags()
         else:
-            audio.write_basic_tags(self.container.config.remove_before_modify,
+            if remove_before_modify is None:
+                remove_before_modify = self.container.config.remove_before_modify
+            audio.write_basic_tags(remove_before_modify,
                                    self.container.config.modify_tags,
                                    self.container.config.set_artist_to_album,
                                    self.container.config.set_version,
@@ -411,7 +486,8 @@ class gPodderExtension:
                                    self.container.config.write_subtitle,
                                    self.container.config.write_comments,
                                    self.container.config.write_genre,
-                                   self.container.config.write_pubdate)
+                                   self.container.config.write_pubdate,
+                                   self.container.config.write_track)
 
             audio.insert_coverart(episode_art, art_mimetype)
 
@@ -434,6 +510,7 @@ class gPodderExtension:
             self.container.write_comments_note.set_sensitive(False)
             self.container.write_genre.set_sensitive(False)
             self.container.write_pubdate.set_sensitive(False)
+            self.container.write_track.set_sensitive(False)
             self.container.set_artist_to_album.set_sensitive(False)
             self.container.hbox_genre_tag.set_sensitive(False)
             self.container.vbox_coverart.set_sensitive(False)
@@ -448,6 +525,7 @@ class gPodderExtension:
             self.container.write_comments_note.set_sensitive(self.container.config.modify_tags)
             self.container.write_genre.set_sensitive(self.container.config.modify_tags)
             self.container.write_pubdate.set_sensitive(self.container.config.modify_tags)
+            self.container.write_track.set_sensitive(self.container.config.modify_tags)
             self.container.set_artist_to_album.set_sensitive(self.container.config.modify_tags)
             self.container.vbox_coverart.set_sensitive(True)
 
@@ -529,6 +607,9 @@ class gPodderExtension:
     def toggle_write_pubdate(self, widget):
         self.container.config.write_pubdate = widget.get_active()
 
+    def toggle_write_track(self, widget):
+        self.container.config.write_track = widget.get_active()
+
     def on_genre_tag_changed(self, widget):
         self.container.config.genre_tag = widget.get_text()
 
@@ -591,6 +672,11 @@ class gPodderExtension:
         self.container.write_pubdate.set_active(self.container.config.write_pubdate)
         self.container.write_pubdate.connect('toggled', self.toggle_write_pubdate)
         box.pack_start(self.container.write_pubdate, False, False, 0)
+
+        self.container.write_track = Gtk.CheckButton(_('Write Track Number tag'))
+        self.container.write_track.set_active(self.container.config.write_track)
+        self.container.write_track.connect('toggled', self.toggle_write_track)
+        box.pack_start(self.container.write_track, False, False, 0)
 
         box.pack_start(Gtk.HSeparator(), False, False, 0)
 
